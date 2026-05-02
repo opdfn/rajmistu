@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Raj Photo Gallery</title>
+  
+  <style>
+    /* Basic Page Styling */
+    body {
+      font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+      background-color: #f8f9fa;
+      color: #333;
+      margin: 0;
+      padding: 0;
+    }
+
+    /* Header & Search Bar */
+    header {
+      background-color: #2c3e50;
+      color: white;
+      padding: 20px;
+      text-align: center;
+      position: sticky;
+      top: 0;
+      z-index: 100;
+      box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+    }
+    
+    header h1 {
+      margin: 0 0 15px 0;
+      font-size: 2rem;
+    }
+
+    #searchBar {
+      width: 100%;
+      max-width: 500px;
+      padding: 12px 20px;
+      font-size: 16px;
+      border: none;
+      border-radius: 25px;
+      outline: none;
+      box-shadow: inset 0 2px 4px rgba(0,0,0,0.1);
+    }
+
+    /* Gallery Grid */
+    .container {
+      max-width: 1200px;
+      margin: 40px auto;
+      padding: 0 20px;
+    }
+
+    #galleryContainer {
+      display: grid;
+      /* This makes the grid responsive. Cards will be at least 250px wide */
+      grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+      gap: 25px;
+    }
+
+    /* Individual Photo Cards */
+    .photo-card {
+      background: white;
+      border-radius: 10px;
+      overflow: hidden;
+      box-shadow: 0 4px 8px rgba(0,0,0,0.1);
+      transition: transform 0.3s ease, box-shadow 0.3s ease;
+    }
+
+    .photo-card:hover {
+      transform: translateY(-5px);
+      box-shadow: 0 8px 16px rgba(0,0,0,0.2);
+    }
+
+    .photo-card img {
+      width: 100%;
+      height: 250px;
+      object-fit: cover; /* Keeps images from stretching out of shape */
+      display: block;
+      cursor: pointer;
+    }
+
+    .photo-info {
+      padding: 15px;
+      text-align: center;
+    }
+
+    .photo-info h3 {
+      margin: 0;
+      font-size: 1.1rem;
+      color: #2c3e50;
+    }
+
+    #loadingText {
+      text-align: center;
+      font-size: 1.2rem;
+      color: #7f8c8d;
+      margin-top: 50px;
+    }
+
+    /* Subtle Admin Link */
+    footer {
+      text-align: center;
+      margin: 50px 0 20px 0;
+    }
+    footer a {
+      color: #bdc3c7;
+      text-decoration: none;
+      font-size: 0.9rem;
+    }
+    footer a:hover {
+      text-decoration: underline;
+    }
+  </style>
+</head>
+<body>
+
+  <header>
+    <h1>Raj Photo Gallery</h1>
+    <input type="text" id="searchBar" placeholder="Search photos by name...">
+  </header>
+
+  <div class="container">
+    <div id="loadingText">Loading awesome photos...</div>
+    <div id="galleryContainer">
+      <!-- Photos will be injected here by JavaScript -->
+    </div>
+  </div>
+
+  <footer>
+    <a href="admin.html">Admin Login</a>
+  </footer>
+
+  <!-- FIREBASE SDK & LOGIC -->
+  <script type="module">
+    // 1. Import only the Firebase modules we need for the public page
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-app.js";
+    import { getFirestore, collection, getDocs, query, orderBy } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-firestore.js";
+
+    // 2. YOUR FIREBASE CONFIGURATION
+    const firebaseConfig = {
+      apiKey: "AIzaSyCrxjbz25vHcvFszkj6L2srynvv7--ofOM",
+      authDomain: "rajmistu-photo.firebaseapp.com",
+      projectId: "rajmistu-photo",
+      storageBucket: "rajmistu-photo.firebasestorage.app",
+      messagingSenderId: "65049295991",
+      appId: "1:65049295991:web:66160b581bd58475151a72"
+    };
+
+    // Initialize Firebase
+    const app = initializeApp(firebaseConfig);
+    const db = getFirestore(app);
+
+    // UI Elements
+    const galleryContainer = document.getElementById('galleryContainer');
+    const loadingText = document.getElementById('loadingText');
+    const searchBar = document.getElementById('searchBar');
+
+    // We keep a local copy of all photos so searching is lightning fast
+    let allPhotosData = [];
+
+    // --- FETCH PHOTOS FROM DATABASE ---
+    async function fetchPhotos() {
+      try {
+        // Query the database, ordering by the timestamp (newest photos first)
+        const q = query(collection(db, "photos"), orderBy("timestamp", "desc"));
+        const querySnapshot = await getDocs(q);
+        
+        // Hide the loading text
+        loadingText.style.display = 'none';
+
+        if (querySnapshot.empty) {
+          galleryContainer.innerHTML = "<h2 style='grid-column: 1/-1; text-align: center; color: #7f8c8d;'>No photos found. Upload some from the Admin Panel!</h2>";
+          return;
+        }
+
+        // Save all data to our local array
+        allPhotosData = querySnapshot.docs.map(doc => doc.data());
+        
+        // Render all photos to start
+        renderGallery(allPhotosData);
+
+      } catch (error) {
+        console.error("Error fetching photos:", error);
+        loadingText.innerText = "Error loading photos. Please check your connection.";
+        loadingText.style.color = "red";
+      }
+    }
+
+    // --- RENDER PHOTOS TO SCREEN ---
+    function renderGallery(photosArray) {
+      // Clear the gallery first
+      galleryContainer.innerHTML = "";
+
+      if (photosArray.length === 0) {
+        galleryContainer.innerHTML = "<h3 style='grid-column: 1/-1; text-align: center; color: #7f8c8d;'>No matching photos found...</h3>";
+        return;
+      }
+
+      // Loop through the array and create HTML for each photo
+      photosArray.forEach(photo => {
+        const card = document.createElement('div');
+        card.className = "photo-card";
+        
+        // We use the image URL from Firebase Storage, and the Name from Firestore Database
+        card.innerHTML = `
+          <img src="${photo.imageUrl}" alt="${photo.photoName}">
+          <div class="photo-info">
+            <h3>${photo.photoName}</h3>
+          </div>
+        `;
+
+        galleryContainer.appendChild(card);
+      });
+    }
+
+    // --- SEARCH BAR LOGIC ---
+    searchBar.addEventListener('keyup', (event) => {
+      // Get what the user typed and make it lowercase
+      const searchTerm = event.target.value.toLowerCase();
+      
+      // Filter our local array of photos
+      const filteredPhotos = allPhotosData.filter(photo => {
+        // We compare against the 'searchName' we created in the admin panel
+        return photo.searchName.includes(searchTerm);
+      });
+
+      // Re-render the gallery with only the matching photos
+      renderGallery(filteredPhotos);
+    });
+
+    // --- START THE APP ---
+    // Call the function to fetch photos as soon as the page loads
+    fetchPhotos();
+
+  </script>
+</body>
+</html>

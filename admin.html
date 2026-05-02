@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Gallery Admin Panel</title>
+  
+  <!-- Image Compression Library -->
+  <script type="text/javascript" src="https://cdn.jsdelivr.net/npm/browser-image-compression@2.0.1/dist/browser-image-compression.js"></script>
+
+  <style>
+    body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: #f4f7f6; color: #333; margin: 0; padding: 20px; }
+    .container { max-width: 800px; margin: auto; background: white; padding: 30px; border-radius: 8px; box-shadow: 0 4px 6px rgba(0,0,0,0.1); }
+    h1, h2 { color: #2c3e50; }
+    .hidden { display: none !important; }
+    input, button { padding: 10px; margin: 5px 0; width: 100%; box-sizing: border-box; border: 1px solid #ccc; border-radius: 4px; }
+    button { background-color: #3498db; color: white; border: none; cursor: pointer; font-weight: bold; }
+    button:hover { background-color: #2980b9; }
+    button.danger { background-color: #e74c3c; }
+    button.danger:hover { background-color: #c0392b; }
+    
+    /* Gallery Grid in Admin */
+    #adminGallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 15px; margin-top: 20px; }
+    .photo-card { border: 1px solid #ddd; padding: 10px; border-radius: 6px; text-align: center; }
+    .photo-card img { max-width: 100%; height: 150px; object-fit: cover; border-radius: 4px; }
+    .photo-card .actions { display: flex; gap: 5px; margin-top: 10px; }
+  </style>
+</head>
+<body>
+
+<div class="container">
+  <!-- LOGIN SECTION -->
+  <div id="loginSection">
+    <h1>Admin Login</h1>
+    <input type="email" id="email" placeholder="Admin Email" required>
+    <input type="password" id="password" placeholder="Password" required>
+    <button id="loginBtn">Login</button>
+    <p id="loginError" style="color: red;"></p>
+  </div>
+
+  <!-- DASHBOARD SECTION (Hidden by default) -->
+  <div id="dashboardSection" class="hidden">
+    <div style="display: flex; justify-content: space-between; align-items: center;">
+      <h1>Admin Dashboard</h1>
+      <button id="logoutBtn" style="width: auto; padding: 10px 20px;">Logout</button>
+    </div>
+    
+    <hr>
+
+    <!-- Upload Form (Button is back!) -->
+    <h2>Upload New Photo</h2>
+    <input type="text" id="photoName" placeholder="Type a name (optional), then select photo..." required>
+    <input type="file" id="photoInput" accept="image/*" required>
+    <button id="uploadBtn">Compress & Upload</button>
+    <p id="uploadStatus" style="color: green;"></p>
+
+    <hr>
+
+    <!-- Manage Photos -->
+    <h2>Manage Photos</h2>
+    <div id="adminGallery">
+      <!-- Photos will load here -->
+    </div>
+  </div>
+</div>
+
+<!-- FIREBASE SDK & LOGIC -->
+<script type="module">
+  // 1. Import Firebase modules
+  import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-app.js";
+  import { getAuth, signInWithEmailAndPassword, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-auth.js";
+  import { getFirestore, collection, addDoc, getDocs, doc, deleteDoc, updateDoc } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-firestore.js";
+  import { getStorage, ref, uploadBytes, getDownloadURL, deleteObject } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-storage.js";
+
+  // 2. YOUR FIREBASE CONFIGURATION
+ const firebaseConfig = {
+    apiKey: "AIzaSyCrxjbz25vHcvFszkj6L2srynvv7--ofOM",
+    authDomain: "rajmistu-photo.firebaseapp.com",
+    projectId: "rajmistu-photo",
+    storageBucket: "rajmistu-photo.firebasestorage.app",
+    messagingSenderId: "65049295991",
+    appId: "1:65049295991:web:66160b581bd58475151a72"
+  };
+
+  // Initialize Firebase
+  const app = initializeApp(firebaseConfig);
+  const auth = getAuth(app);
+  const db = getFirestore(app);
+  const storage = getStorage(app);
+
+  // UI Elements
+  const loginSection = document.getElementById('loginSection');
+  const dashboardSection = document.getElementById('dashboardSection');
+  const adminGallery = document.getElementById('adminGallery');
+
+  // --- AUTHENTICATION LOGIC ---
+
+  // Listen for login state changes
+  onAuthStateChanged(auth, (user) => {
+    if (user) {
+      loginSection.classList.add('hidden');
+      dashboardSection.classList.remove('hidden');
+      loadPhotos(); // Load gallery when logged in
+    } else {
+      loginSection.classList.remove('hidden');
+      dashboardSection.classList.add('hidden');
+    }
+  });
+
+  // Login Button
+  document.getElementById('loginBtn').addEventListener('click', () => {
+    const email = document.getElementById('email').value;
+    const password = document.getElementById('password').value;
+    signInWithEmailAndPassword(auth, email, password)
+      .catch(error => {
+        document.getElementById('loginError').innerText = error.message;
+      });
+  });
+
+  // Logout Button
+  document.getElementById('logoutBtn').addEventListener('click', () => {
+    signOut(auth);
+  });
+
+  // --- UPLOAD LOGIC (Triggered by Button Click) ---
+
+  document.getElementById('uploadBtn').addEventListener('click', async () => {
+    const fileInput = document.getElementById('photoInput');
+    const file = fileInput.files[0];
+    const statusTxt = document.getElementById('uploadStatus');
+
+    // Make sure a file is actually selected before trying to upload
+    if (!file) {
+      alert("Please select a photo first!");
+      return;
+    }
+
+    // Check if the name field is empty. If it is, use the original file name.
+    let rawName = document.getElementById('photoName').value.trim();
+    if (!rawName) {
+      // Removes the ".jpg" or ".png" from the end of the filename
+      rawName = file.name.replace(/\.[^/.]+$/, ""); 
+      document.getElementById('photoName').value = rawName; // Auto-fill the text box
+    }
+
+    // Disable button to prevent double-clicking
+    document.getElementById('uploadBtn').disabled = true;
+
+    statusTxt.innerText = "Compressing image...";
+    statusTxt.style.color = "orange";
+
+    try {
+      // Compress Image
+      const compressedFile = await imageCompression(file, { maxSizeMB: 1, maxWidthOrHeight: 1920 });
+      
+      statusTxt.innerText = "Uploading to Firebase...";
+
+      // Upload to Storage
+      const storagePath = `gallery/${Date.now()}_${compressedFile.name}`;
+      const storageRef = ref(storage, storagePath);
+      await uploadBytes(storageRef, compressedFile);
+      const downloadUrl = await getDownloadURL(storageRef);
+
+      // Save to Firestore
+      statusTxt.innerText = "Saving to Database...";
+      await addDoc(collection(db, "photos"), {
+        photoName: rawName,
+        searchName: rawName.toLowerCase(), // Save a lowercase version specifically for easy searching
+        imageUrl: downloadUrl,
+        storagePath: storagePath,
+        timestamp: Date.now()
+      });
+
+      statusTxt.innerText = "Upload Complete!";
+      statusTxt.style.color = "green";
+      
+      // Clear form and reload gallery
+      document.getElementById('photoInput').value = "";
+      document.getElementById('photoName').value = "";
+      loadPhotos();
+
+      // Clear the success message and re-enable button after 3 seconds
+      setTimeout(() => {
+        statusTxt.innerText = "";
+        document.getElementById('uploadBtn').disabled = false;
+      }, 3000);
+
+    } catch (error) {
+      console.error(error);
+      statusTxt.innerText = "Error: " + error.message;
+      statusTxt.style.color = "red";
+      document.getElementById('uploadBtn').disabled = false;
+    }
+  });
+
+  // --- DISPLAY, RENAME, AND DELETE LOGIC ---
+
+  async function loadPhotos() {
+    adminGallery.innerHTML = "<p>Loading photos...</p>";
+    const querySnapshot = await getDocs(collection(db, "photos"));
+    
+    adminGallery.innerHTML = ""; // Clear loading text
+    
+    if (querySnapshot.empty) {
+      adminGallery.innerHTML = "<p>No photos found.</p>";
+      return;
+    }
+
+    querySnapshot.forEach((docSnapshot) => {
+      const data = docSnapshot.data();
+      const docId = docSnapshot.id;
+
+      // Create Photo Card HTML
+      const card = document.createElement('div');
+      card.className = "photo-card";
+      card.innerHTML = `
+        <img src="${data.imageUrl}" alt="${data.photoName}">
+        <p><strong>${data.photoName}</strong></p>
+        <div class="actions">
+          <button class="rename-btn">Rename</button>
+          <button class="danger delete-btn">Delete</button>
+        </div>
+      `;
+
+      // Attach Event Listeners to the newly created buttons
+      
+      // Rename Event
+      card.querySelector('.rename-btn').addEventListener('click', async () => {
+        const newName = prompt("Enter new name for the photo:", data.photoName);
+        if (newName && newName.trim() !== "") {
+          const photoRef = doc(db, "photos", docId);
+          await updateDoc(photoRef, {
+            photoName: newName.trim(),
+            searchName: newName.trim().toLowerCase() // Update search field too
+          });
+          loadPhotos(); // Refresh gallery
+        }
+      });
+
+      // Delete Event
+      card.querySelector('.delete-btn').addEventListener('click', async () => {
+        if (confirm(`Are you sure you want to delete "${data.photoName}"? This cannot be undone.`)) {
+          // 1. Delete from Firestore Database
+          await deleteDoc(doc(db, "photos", docId));
+          
+          // 2. Delete from Storage
+          const fileRef = ref(storage, data.storagePath);
+          await deleteObject(fileRef).catch(err => console.log("Storage file may already be deleted:", err));
+          
+          loadPhotos(); // Refresh gallery
+        }
+      });
+
+      adminGallery.appendChild(card);
+    });
+  }
+</script>
+
+</body>
+</html>
