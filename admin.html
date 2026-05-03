@@ -47,7 +47,7 @@
     
     <hr>
 
-    <!-- Upload Form (Button is back!) -->
+    <!-- Upload Form -->
     <h2>Upload New Photo</h2>
     <input type="text" id="photoName" placeholder="Type a name (optional), then select photo..." required>
     <input type="file" id="photoInput" accept="image/*" required>
@@ -64,29 +64,31 @@
   </div>
 </div>
 
-<!-- FIREBASE SDK & LOGIC -->
+<!-- FIREBASE & CLOUDINARY SDK & LOGIC -->
 <script type="module">
-  // 1. Import Firebase modules
+  // 1. Import Firebase modules (Storage is removed)
   import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-app.js";
   import { getAuth, signInWithEmailAndPassword, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-auth.js";
   import { getFirestore, collection, addDoc, getDocs, doc, deleteDoc, updateDoc } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-firestore.js";
-  import { getStorage, ref, uploadBytes, getDownloadURL, deleteObject } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-storage.js";
 
   // 2. YOUR FIREBASE CONFIGURATION
- const firebaseConfig = {
+  const firebaseConfig = {
     apiKey: "AIzaSyCrxjbz25vHcvFszkj6L2srynvv7--ofOM",
     authDomain: "rajmistu-photo.firebaseapp.com",
     projectId: "rajmistu-photo",
-    storageBucket: "rajmistu-photo.firebasestorage.app",
     messagingSenderId: "65049295991",
     appId: "1:65049295991:web:66160b581bd58475151a72"
   };
 
-  // Initialize Firebase
+  // Initialize Firebase (Auth & Firestore only)
   const app = initializeApp(firebaseConfig);
   const auth = getAuth(app);
   const db = getFirestore(app);
-  const storage = getStorage(app);
+
+  // 3. YOUR CLOUDINARY CONFIGURATION
+  const CLOUDINARY_CLOUD_NAME = "drfemaaef"; 
+  const CLOUDINARY_UPLOAD_PRESET = "school_gallery"; 
+  const CLOUDINARY_URL = `https://api.cloudinary.com/v1_1/${CLOUDINARY_CLOUD_NAME}/image/upload`;
 
   // UI Elements
   const loginSection = document.getElementById('loginSection');
@@ -122,25 +124,24 @@
     signOut(auth);
   });
 
-  // --- UPLOAD LOGIC (Triggered by Button Click) ---
+  // --- UPLOAD LOGIC ---
 
   document.getElementById('uploadBtn').addEventListener('click', async () => {
     const fileInput = document.getElementById('photoInput');
     const file = fileInput.files[0];
     const statusTxt = document.getElementById('uploadStatus');
 
-    // Make sure a file is actually selected before trying to upload
+    // Make sure a file is selected
     if (!file) {
       alert("Please select a photo first!");
       return;
     }
 
-    // Check if the name field is empty. If it is, use the original file name.
+    // Auto-fill name if empty
     let rawName = document.getElementById('photoName').value.trim();
     if (!rawName) {
-      // Removes the ".jpg" or ".png" from the end of the filename
       rawName = file.name.replace(/\.[^/.]+$/, ""); 
-      document.getElementById('photoName').value = rawName; // Auto-fill the text box
+      document.getElementById('photoName').value = rawName;
     }
 
     // Disable button to prevent double-clicking
@@ -153,21 +154,35 @@
       // Compress Image
       const compressedFile = await imageCompression(file, { maxSizeMB: 1, maxWidthOrHeight: 1920 });
       
-      statusTxt.innerText = "Uploading to Firebase...";
+      statusTxt.innerText = "Uploading to Cloudinary...";
 
-      // Upload to Storage
-      const storagePath = `gallery/${Date.now()}_${compressedFile.name}`;
-      const storageRef = ref(storage, storagePath);
-      await uploadBytes(storageRef, compressedFile);
-      const downloadUrl = await getDownloadURL(storageRef);
+      // Prepare data for Cloudinary
+      const formData = new FormData();
+      formData.append('file', compressedFile);
+      formData.append('upload_preset', CLOUDINARY_UPLOAD_PRESET);
 
-      // Save to Firestore
+      // Upload directly to Cloudinary via Fetch API
+      const cloudinaryResponse = await fetch(CLOUDINARY_URL, {
+        method: 'POST',
+        body: formData
+      });
+      
+      const cloudinaryData = await cloudinaryResponse.json();
+
+      // Check for upload errors from Cloudinary
+      if (!cloudinaryResponse.ok) {
+        throw new Error(cloudinaryData.error.message);
+      }
+
+      // Get the final image URL
+      const downloadUrl = cloudinaryData.secure_url;
+
+      // Save the URL and details to Firestore Database
       statusTxt.innerText = "Saving to Database...";
       await addDoc(collection(db, "photos"), {
         photoName: rawName,
-        searchName: rawName.toLowerCase(), // Save a lowercase version specifically for easy searching
-        imageUrl: downloadUrl,
-        storagePath: storagePath,
+        searchName: rawName.toLowerCase(), // Save lowercase version for searching
+        imageUrl: downloadUrl, // Save the Cloudinary link here
         timestamp: Date.now()
       });
 
@@ -222,8 +237,6 @@
         </div>
       `;
 
-      // Attach Event Listeners to the newly created buttons
-      
       // Rename Event
       card.querySelector('.rename-btn').addEventListener('click', async () => {
         const newName = prompt("Enter new name for the photo:", data.photoName);
@@ -231,7 +244,7 @@
           const photoRef = doc(db, "photos", docId);
           await updateDoc(photoRef, {
             photoName: newName.trim(),
-            searchName: newName.trim().toLowerCase() // Update search field too
+            searchName: newName.trim().toLowerCase()
           });
           loadPhotos(); // Refresh gallery
         }
@@ -239,14 +252,9 @@
 
       // Delete Event
       card.querySelector('.delete-btn').addEventListener('click', async () => {
-        if (confirm(`Are you sure you want to delete "${data.photoName}"? This cannot be undone.`)) {
-          // 1. Delete from Firestore Database
+        if (confirm(`Are you sure you want to remove "${data.photoName}" from the gallery?`)) {
+          // Delete ONLY from Firestore Database
           await deleteDoc(doc(db, "photos", docId));
-          
-          // 2. Delete from Storage
-          const fileRef = ref(storage, data.storagePath);
-          await deleteObject(fileRef).catch(err => console.log("Storage file may already be deleted:", err));
-          
           loadPhotos(); // Refresh gallery
         }
       });
